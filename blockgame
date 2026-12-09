@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Start Block Game from anywhere.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec julia --project="$here" "$here/blockgame.jl" "$@"
