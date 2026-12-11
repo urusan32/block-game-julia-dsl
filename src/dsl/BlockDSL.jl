@@ -6,12 +6,11 @@ A small domain specific language for writing falling-block puzzle games.
 The DSL has three layers:
 
 * **Declarations** describe the fixed parts of a game: the board (`@board`),
-  the pieces drawn as ASCII art (`@piece`), the randomizer (`@randomizer`),
-  rotation kicks (`@kicks`), the gravity table (`@gravity`), line-clear points
+  the pieces drawn as ASCII art (`@piece`), rotation kicks (`@kicks`), the gravity table (`@gravity`), line-clear points
   (`@line_points`), colours (`@palette`), game variables (`@state`) and audio
   (`@tune`, `@sound`).
 * **Behaviour** is written as screens (`@screen`, `@menu`) that react to events
-  with `@on` (key presses, releases, entering, drawing) and `@every` (timers).
+  with `@on` (key presses, entering, drawing) and `@every` (timers).
 * **Verbs** (`move_piece`, `rotate_piece`, `lock_piece`, `goto`, `sfx`, `text`,
   ...) are the actions available inside behaviour code. Inside any DSL block the
   current game is implicit: writing `move_piece(1, 0)` really calls
@@ -41,7 +40,7 @@ for v in VERBS
 end
 
 export Game, GameSpec, new_session, key_down!, key_up!, update!, render!,
-       @blockgame, @palette, @board, @piece, @randomizer, @kicks, @gravity,
+       @blockgame, @palette, @board, @piece, @kicks, @gravity,
        @line_points, @state, @verb, @screen, @menu, @tune, @sound, @start_screen,
        Mixer, sync_audio!, render_audio!
 

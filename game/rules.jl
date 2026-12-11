@@ -1,21 +1,8 @@
 # Block Game: scoring, speed and the life of a piece.
 
-# Milliseconds per gravity tick, by level.
-@gravity begin
-    0 => 800
-    1 => 720
-    2 => 630
-    3 => 550
-    4 => 470
-    5 => 380
-    6 => 300
-    7 => 220
-    8 => 130
-    9 => 100
-    10:12 => 80
-    13:15 => 70
-    16 => 50          # and every level above
-end
+# Milliseconds per gravity tick, from each level up to the next one listed.
+@gravity(0 => 800, 1 => 720, 2 => 630, 3 => 550, 4 => 470, 5 => 380, 6 => 300, 7 => 220,
+         8 => 130, 9 => 100, 10 => 80, 13 => 70, 16 => 50)
 
 # Points for clearing lines at once, before the level multiplier.
 @line_points 1 => 100 2 => 300 3 => 500 4 => 800
@@ -40,12 +27,13 @@ end
     goto(:game_over)
 end
 
-@verb function shift(dc)
-    move_piece(0, dc) && sfx(:move)
-end
+@verb shift(dc) = move_piece(0, dc) && sfx(:move)
+@verb turn(dir) = rotate_piece(dir) && sfx(:rotate)
 
-@verb function turn(dir)
-    rotate_piece(dir) && sfx(:rotate)
+"Release the next piece with a full gravity tick ahead of it."
+@verb function release_piece()
+    restart_timer(:gravity)
+    spawn_piece() || end_game()
 end
 
 "Lock the piece, score any cleared lines and release the next piece."
@@ -64,8 +52,7 @@ end
             sfx(:level_up)
         end
     end
-    restart_timer(:gravity)
-    spawn_piece() || end_game()
+    release_piece()
 end
 
 "One gravity tick: fall a row, or lock if the piece cannot fall."
@@ -78,8 +65,7 @@ end
 end
 
 @verb function hard_drop()
-    rows = drop_to_floor()
-    game.score += 2 * rows                  # hard drop: 2 points per row
+    game.score += 2 * drop_to_floor()       # hard drop: 2 points per row
     settle()
 end
 
@@ -93,10 +79,8 @@ end
 @verb function start_game()
     clear_board()
     reset_randomizer()
-    game.score = 0
-    game.lines = 0
+    game.score = game.lines = 0
     game.level = game.start_level
-    restart_timer(:gravity)
     goto(:playing)
-    spawn_piece() || end_game()
+    release_piece()
 end

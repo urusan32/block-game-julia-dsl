@@ -1,119 +1,90 @@
 # The mixer turns tunes and sounds into audio samples (mono Float32).
 # It is pure Julia: backends only have to send the samples to a device.
-
-mutable struct VoicePlayer
-    voice::Voice
-    samples_per_unit::Float64   # samples per beat (tunes) or per ms (sounds)
-    gate::Float64               # fraction of each note that sounds (articulation)
-    idx::Int
-    t::Int
-    len::Int
-    phase::Float64
-    lfsr::UInt16
-    noise::Float64
-end
-
-VoicePlayer(v::Voice, spu, gate) = VoicePlayer(v, spu, gate, 1, 0, 0, 0.0, 0x7ace, 1.0)
-
-mutable struct Mixer
-    rate::Int
-    tune::Union{Nothing,Symbol}
-    music::Vector{VoicePlayer}
-    effects::Vector{Vector{VoicePlayer}}
-end
-
-Mixer(rate::Integer = 44100) = Mixer(rate, nothing, VoicePlayer[], Vector{VoicePlayer}[])
+#
+# A note is a pure function of time, so each track is synthesized once into an
+# array of samples; mixing is then just a weighted sum of arrays.
 
 const MAX_EFFECTS = 6
 const SFX_GAIN = 0.8
 const MUSIC_GAIN = 0.9
+const RAMP_MS = 4        # fade at each end of a note, to avoid clicks
+
+"One period of pseudo-random ±1 noise, from a 15-bit linear feedback shift register."
+const NOISE = let bits = 0x7ace
+    map(1:2^15-1) do _
+        bits = (bits >> 1) | (((bits ⊻ (bits >> 1)) & 0x0001) << 14)
+        isodd(bits) ? 1.0 : -1.0
+    end
+end
+
+"Value of a voice's wave after `cycles` cycles."
+wave_value(v::Voice, cycles) =
+    v.wave === :square ? (mod(cycles, 1) < v.duty ? 1.0 : -1.0) :
+    v.wave === :triangle ? 4 * abs(mod(cycles, 1) - 0.5) - 1 :
+    NOISE[mod1(floor(Int, 8cycles), end)]
+
+"The samples of one note."
+function synthesize(n::Note, v::Voice, gate, rate)
+    map(0:round(Int, n.ms * rate / 1000) - 1) do i
+        ms = 1000i / rate
+        done = ms / n.ms                                     # 0 to 1 through the note
+        cycles = (n.f0 + (n.f1 - n.f0) * done / 2) * i / rate   # the integral of the frequency
+        fade = clamp(min(ms, gate * n.ms - ms) / RAMP_MS, 0, 1) * (v.decay ? 1 - done : 1)
+        n.f0 == 0 ? 0.0f0 : Float32(v.gain * fade * wave_value(v, cycles))
+    end
+end
+
+"The samples of a whole track: its notes in sequence, its voices summed."
+function synthesize(track::Track, rate)
+    voices = [reduce(vcat, [synthesize(n, v, track.gate, rate) for n in v.notes]) for v in track.voices]
+    mix = zeros(Float32, maximum(length, voices))
+    foreach(s -> mix[eachindex(s)] += s, voices)
+    mix
+end
+
+mutable struct Player
+    samples::Vector{Float32}
+    pos::Int                # samples played so far
+end
+
+Base.@kwdef mutable struct Mixer
+    rate::Int = 44100
+    tune::Union{Nothing,Symbol} = nothing
+    music::Player = Player([], 0)
+    effects::Vector{Player} = []
+    cache::Dict{Track,Vector{Float32}} = Dict()
+end
+Mixer(rate::Integer) = Mixer(; rate)
+
+Player(m::Mixer, track::Track) = Player(get!(() -> synthesize(track, m.rate), m.cache, track), 0)
 
 "Bring the mixer in line with the game: change tune, pick up new sound effects."
 function sync_audio!(m::Mixer, g::Game)
     want = music_playing(g)
     if want !== m.tune
         m.tune = want
-        empty!(m.music)
-        if want !== nothing
-            t = g.spec.tunes[want]
-            spb = m.rate * 60 / t.bpm
-            append!(m.music, [VoicePlayer(v, spb, 0.88) for v in t.voices])
-        end
+        m.music = want === nothing ? Player([], 0) : Player(m, g.spec.tunes[want])
     end
-    for name in g.sounds
-        s = g.spec.sounds[name]
-        length(m.effects) >= MAX_EFFECTS && popfirst!(m.effects)
-        push!(m.effects, [VoicePlayer(v, m.rate / 1000, 1.0) for v in s.voices])
-    end
+    append!(m.effects, [Player(m, g.spec.sounds[name]) for name in g.sounds])
+    m.effects = last(m.effects, MAX_EFFECTS)
     empty!(g.sounds)
-    nothing
 end
 
-function wave_value(p::VoicePlayer)
-    w = p.voice.wave
-    if w === :square
-        p.phase < p.voice.duty ? 1.0 : -1.0
-    elseif w === :triangle
-        4.0 * abs(p.phase - 0.5) - 1.0
-    else
-        p.noise
+"Add the next `count` samples of `p` to `buf`, looping at the end."
+function mix!(buf, p::Player, gain, count)
+    for i in 1:count
+        p.pos = mod1(p.pos + 1, length(p.samples))
+        buf[i] += gain * p.samples[p.pos]
     end
-end
-
-"Next sample of a voice. Returns `nothing` when a one-shot voice has finished."
-function next_sample!(p::VoicePlayer, rate::Int, loop::Bool)
-    notes = p.voice.notes
-    if p.idx > length(notes)
-        loop || return nothing
-        p.idx = 1
-    end
-    n = notes[p.idx]
-    if p.t == 0
-        p.len = max(1, round(Int, n.len * p.samples_per_unit))
-    end
-    v = 0.0
-    if n.f0 > 0
-        frac = p.t / p.len
-        f = n.f0 + (n.f1 - n.f0) * frac
-        if p.voice.wave === :noise
-            p.phase += 8f / rate
-            while p.phase >= 1
-                p.phase -= 1
-                bit = (p.lfsr ⊻ (p.lfsr >> 1)) & 0x0001
-                p.lfsr = (p.lfsr >> 1) | (bit << 14)
-                p.noise = (p.lfsr & 0x0001) == 1 ? 1.0 : -1.0
-            end
-        else
-            p.phase += f / rate
-            p.phase -= floor(p.phase)
-        end
-        gate_len = p.gate * p.len
-        ramp = 0.004 * rate
-        env = p.t < gate_len ? min(1.0, p.t / ramp, (gate_len - p.t) / ramp) : 0.0
-        p.voice.decay && (env *= 1 - frac)
-        v = wave_value(p) * env * p.voice.gain
-    end
-    p.t += 1
-    if p.t >= p.len
-        p.t = 0
-        p.idx += 1
-    end
-    v
 end
 
 "Fill `buf` with the next samples, using the game's volume settings."
 function render_audio!(m::Mixer, buf::AbstractVector{Float32}, music_volume::Integer)
-    mv = MUSIC_GAIN * music_volume / 10
-    for i in eachindex(buf)
-        s = 0.0
-        for p in m.music
-            s += mv * something(next_sample!(p, m.rate, true), 0.0)
-        end
-        for fx in m.effects, p in fx
-            s += SFX_GAIN * something(next_sample!(p, m.rate, false), 0.0)
-        end
-        buf[i] = Float32(clamp(s, -1.0, 1.0))
+    fill!(buf, 0)
+    m.tune === nothing || mix!(buf, m.music, MUSIC_GAIN * music_volume / 10, length(buf))
+    for p in m.effects
+        mix!(buf, p, SFX_GAIN, min(length(buf), length(p.samples) - p.pos))
     end
-    filter!(fx -> any(p -> p.idx <= length(p.voice.notes), fx), m.effects)
-    buf
+    filter!(p -> p.pos < length(p.samples), m.effects)
+    clamp!(buf, -1, 1)
 end

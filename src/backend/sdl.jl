@@ -13,53 +13,36 @@ using ..BlockDSL: Game, DrawOp, FONT, glyph, release_all!
 const AUDIO_RATE = 44100
 const AUDIO_AHEAD = 0.07      # seconds of audio kept queued
 
-const KEYS = Dict{Int,Symbol}(
+const KEYS = Dict{Int,Symbol}(Int(c) => Symbol(c) for c in 'a':'z')
+merge!(KEYS, Dict(
     Int(LibSDL2.SDLK_LEFT) => :left, Int(LibSDL2.SDLK_RIGHT) => :right,
     Int(LibSDL2.SDLK_UP) => :up, Int(LibSDL2.SDLK_DOWN) => :down,
     Int(LibSDL2.SDLK_SPACE) => :space, Int(LibSDL2.SDLK_RETURN) => :enter, Int(LibSDL2.SDLK_KP_ENTER) => :enter,
-    Int(LibSDL2.SDLK_ESCAPE) => :escape, Int(LibSDL2.SDLK_BACKSPACE) => :backspace,
-)
-
-function keysym(sym::Integer)
-    haskey(KEYS, sym) && return KEYS[sym]
-    Int('a') <= sym <= Int('z') && return Symbol(Char(sym))
-    nothing
-end
+    Int(LibSDL2.SDLK_ESCAPE) => :escape, Int(LibSDL2.SDLK_BACKSPACE) => :backspace))
 
 # ---------------------------------------------------------------------------
 # Drawing
 
-function fillrect!(ren, x, y, w, h, c)
-    SDL_SetRenderDrawColor(ren, c[1], c[2], c[3], 0xff)
-    SDL_RenderFillRect(ren, Ref(SDL_Rect(x, y, w, h)))
+function fillrects!(ren, rects, color)
+    SDL_SetRenderDrawColor(ren, color..., 0xff)
+    isempty(rects) || SDL_RenderFillRects(ren, rects, length(rects))
 end
 
 shade(c, f) = map(v -> round(UInt8, clamp(v * f, 0, 255)), c)
 
-function draw_op!(ren, op::DrawOp, rects::Vector{SDL_Rect})
+function draw_op!(ren, op::DrawOp)
+    (; x, y, w, h, color) = op
     if op.kind === :rect
-        fillrect!(ren, op.x, op.y, op.w, op.h, op.color)
+        fillrects!(ren, [SDL_Rect(x, y, w, h)], color)
     elseif op.kind === :block
-        x, y, s = op.x, op.y, op.w
-        b = max(2, s ÷ 10)
-        fillrect!(ren, x + 1, y + 1, s - 2, s - 2, op.color)
-        light, dark = shade(op.color, 1.35), shade(op.color, 0.6)
-        fillrect!(ren, x + 1, y + 1, s - 2, b, light)
-        fillrect!(ren, x + 1, y + 1, b, s - 2, light)
-        fillrect!(ren, x + 1, y + s - 1 - b, s - 2, b, dark)
-        fillrect!(ren, x + s - 1 - b, y + 1, b, s - 2, dark)
+        x, y, w = x + 1, y + 1, w - 2          # leave a gap around the block
+        b = max(2, op.w ÷ 10)                  # bevel width
+        fillrects!(ren, [SDL_Rect(x, y, w, w)], color)
+        fillrects!(ren, [SDL_Rect(x, y, w, b), SDL_Rect(x, y, b, w)], shade(color, 1.35))
+        fillrects!(ren, [SDL_Rect(x, y + w - b, w, b), SDL_Rect(x + w - b, y, b, w)], shade(color, 0.6))
     elseif op.kind === :text
-        empty!(rects)
-        px = op.w
-        for (i, ch) in enumerate(op.text)
-            x0 = op.x + (i - 1) * 6px
-            for (gx, gy) in glyph(ch)
-                push!(rects, SDL_Rect(x0 + gx * px, op.y + gy * px, px, px))
-            end
-        end
-        c = op.color
-        SDL_SetRenderDrawColor(ren, c[1], c[2], c[3], 0xff)
-        isempty(rects) || SDL_RenderFillRects(ren, rects, length(rects))
+        fillrects!(ren, [SDL_Rect(x + (6i - 6 + gx) * w, y + gy * w, w, w)
+                         for (i, ch) in enumerate(op.text) for (gx, gy) in glyph(ch)], color)
     end
 end
 
@@ -78,17 +61,13 @@ function open_audio()
     dev
 end
 
-function feed_audio!(dev, mixer, game, buf)
+function feed_audio!(dev, mixer, game)
     dev === nothing && return empty!(game.sounds)
     sync_audio!(mixer, game)
-    target = round(Int, AUDIO_RATE * AUDIO_AHEAD)
-    queued = SDL_GetQueuedAudioSize(dev) ÷ sizeof(Float32)
-    n = target - queued
+    n = round(Int, AUDIO_RATE * AUDIO_AHEAD) - SDL_GetQueuedAudioSize(dev) ÷ sizeof(Float32)
     n <= 0 && return
-    length(buf) < n && resize!(buf, n)
-    v = view(buf, 1:n)
-    render_audio!(mixer, v, game.music_volume)
-    SDL_QueueAudio(dev, buf, n * sizeof(Float32))
+    buf = render_audio!(mixer, zeros(Float32, n), game.music_volume)
+    SDL_QueueAudio(dev, buf, sizeof(buf))
 end
 
 # ---------------------------------------------------------------------------
@@ -107,8 +86,6 @@ function run(game::Game)
 
     dev = open_audio()
     mixer = Mixer(AUDIO_RATE)
-    audio_buf = Float32[]
-    rects = SDL_Rect[]
     event = Ref{SDL_Event}()
     last = time_ns()
     carry = 0
@@ -122,7 +99,7 @@ function run(game::Game)
                         game.running = false
                     elseif t == UInt32(SDL_KEYDOWN) || t == UInt32(SDL_KEYUP)
                         k = unsafe_load(p.key)
-                        key = keysym(k.keysym.sym)
+                        key = get(KEYS, k.keysym.sym, nothing)
                         key === nothing && continue
                         if t == UInt32(SDL_KEYDOWN)
                             k.repeat == 0 && key_down!(game, key)
@@ -136,16 +113,12 @@ function run(game::Game)
             end
 
             now = time_ns()
-            carry += Int(now - last)
+            dt, carry = divrem(carry + Int(now - last), 1_000_000)
             last = now
-            dt = carry ÷ 1_000_000
-            carry -= dt * 1_000_000
             update!(game, min(dt, 250))
 
-            for op in render!(game)
-                draw_op!(ren, op, rects)
-            end
-            feed_audio!(dev, mixer, game, audio_buf)
+            foreach(op -> draw_op!(ren, op), render!(game))
+            feed_audio!(dev, mixer, game)
             frame_start = time_ns()
             SDL_RenderPresent(ren)
             # Without vsync, don't spin: aim for about 60 frames a second.

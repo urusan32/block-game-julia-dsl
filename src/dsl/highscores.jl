@@ -6,53 +6,41 @@
 const MAX_SCORES = 10
 
 function parse_scores(text::AbstractString)
-    entries = ScoreEntry[]
-    for line in split(text, '\n')
-        m = match(r"^\s*([A-Z]{3})\s+(\d+)\s+(\d+)\s*$", line)
-        m === nothing && continue
-        score = tryparse(Int, m[2])
-        level = tryparse(Int, m[3])
-        (score === nothing || level === nothing) && continue
-        push!(entries, ScoreEntry(m[1], score, level))
-    end
-    sort!(entries; by = e -> e.score, rev = true, alg = MergeSort)  # stable
-    length(entries) > MAX_SCORES && resize!(entries, MAX_SCORES)
-    entries
+    found = (match(r"^\s*([A-Z]{3})\s+(\d{1,18})\s+(\d{1,18})\s*$", line) for line in split(text, '\n'))
+    entries = [ScoreEntry(m[1], parse(Int, m[2]), parse(Int, m[3])) for m in found if m !== nothing]
+    first(sort(entries; by = e -> e.score, rev = true), MAX_SCORES)   # the sort is stable
 end
 
 function load_scores(path::AbstractString)
     try
-        isfile(path) ? parse_scores(read(path, String)) : ScoreEntry[]
+        parse_scores(read(path, String))
     catch
         ScoreEntry[]
     end
 end
 
-format_scores(entries) = join(("$(e.initials) $(e.score) $(e.level)\n" for e in entries))
+"The place `score` takes on the list, below every entry at least as good."
+score_rank(list, score) = 1 + count(e -> e.score >= score, list)
 
 function save_scores(path::AbstractString, entries)
     try
-        write(path, format_scores(entries))
+        write(path, ("$(e.initials) $(e.score) $(e.level)\n" for e in entries)...)
     catch err
         @warn "Could not save high scores to $path" exception = err
     end
-    nothing
 end
 
 "Would `score` get onto the list? (Ties go below existing entries.)"
-@verb qualifies_for_high_score(score::Integer) =
-    length(game.high_scores) < MAX_SCORES || score > game.high_scores[end].score
+@verb qualifies_for_high_score(score::Integer) = score_rank(game.high_scores, score) <= MAX_SCORES
 
 """
 Add an entry to the high score list, save the file and return the entry's
 rank (1-10), or 0 if it did not make the list.
 """
 @verb function record_high_score(initials::AbstractString, score::Integer, level::Integer)
-    list = game.high_scores
-    i = something(findfirst(e -> e.score < score, list), length(list) + 1)
-    i > MAX_SCORES && return 0
-    insert!(list, i, ScoreEntry(initials, score, level))
-    length(list) > MAX_SCORES && resize!(list, MAX_SCORES)
-    save_scores(game.scores_path, list)
-    i
+    qualifies_for_high_score(score) || return 0
+    rank = score_rank(game.high_scores, score)
+    game.high_scores = first(insert!(game.high_scores, rank, ScoreEntry(initials, score, level)), MAX_SCORES)
+    save_scores(game.scores_path, game.high_scores)
+    rank
 end

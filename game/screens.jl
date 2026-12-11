@@ -58,10 +58,10 @@ end
     rect(SIDE_X, BOARD_Y + 34, 200, 120; color = :panel)
     show_play_area && draw_shape(next_shape(), SIDE_X + 100, BOARD_Y + 94; cell = 28)
 
-    for (i, (label, value)) in enumerate((("SCORE", game.score), ("LEVEL", game.level), ("LINES", game.lines)))
-        y = BOARD_Y + 200 + (i - 1) * 100
+    for (i, (label, value)) in enumerate(("SCORE" => game.score, "LEVEL" => game.level, "LINES" => game.lines))
+        y = BOARD_Y + 100 + 100i
         text(label, SIDE_X, y; size = 3, color = :dim)
-        text(string(value), SIDE_X, y + 34; size = 4)
+        text(value, SIDE_X, y + 34; size = 4)
     end
 end
 
@@ -121,7 +121,7 @@ end
         rect(BOARD_X, 200, 10CELL, 300; color = :panel)
         text("GAME OVER", cx, 230; size = 4, color = :accent, align = :center)
         text("SCORE", cx, 290; size = 2, color = :dim, align = :center)
-        text(string(game.score), cx, 315; size = 3, align = :center)
+        text(game.score, cx, 315; size = 3, align = :center)
         if game.entering
             text("NEW HIGH SCORE!", cx, 370; size = 2, color = :title, align = :center)
             text("ENTER INITIALS", cx, 395; size = 2, color = :dim, align = :center)
@@ -129,6 +129,13 @@ end
         else
             text("PRESS ENTER", cx, 420; size = 2, color = :dim, align = :center)
         end
+    end
+end
+
+"One line of the high score table."
+@verb function score_row(y, cells; style...)
+    for (x, cell) in zip((110, 190, 440, 530), cells)
+        text(cell, x, y; align = :right, style...)
     end
 end
 
@@ -141,26 +148,15 @@ end
 
     @on draw begin
         clear_screen()
-        w = game.spec.window[1]
-        text("HIGH SCORES", w ÷ 2, 70; size = 5, color = :title, align = :center)
-        cols = (110, 190, 440, 530)
-        y = 160
-        for (x, h) in zip(cols, ("#", "NAME", "SCORE", "LEVEL"))
-            text(h, x, y; size = 2, color = :dim, align = :right)
-        end
+        cx = game.spec.window[1] ÷ 2
+        text("HIGH SCORES", cx, 70; size = 5, color = :title, align = :center)
+        score_row(160, ("#", "NAME", "SCORE", "LEVEL"); size = 2, color = :dim)
         for i in 1:10
-            y = 160 + 40i
+            e = get(game.high_scores, i, nothing)
             color = i == game.highlight ? :accent : :text
-            text(string(i), cols[1], y; size = 3, color = color, align = :right)
-            if i <= length(game.high_scores)
-                e = game.high_scores[i]
-                text(e.initials, cols[2], y; size = 3, color = color, align = :right)
-                text(string(e.score), cols[3], y; size = 3, color = color, align = :right)
-                text(string(e.level), cols[4], y; size = 3, color = color, align = :right)
-            else
-                text("---", cols[2], y; size = 3, color = :dim, align = :right)
-            end
+            score_row(160 + 40i, e === nothing ? (i,) : (i, e.initials, e.score, e.level); size = 3, color)
+            e === nothing && score_row(160 + 40i, ("", "---"); size = 3, color = :dim)
         end
-        text("ENTER OR ESC: MAIN MENU", w ÷ 2, 660; size = 2, color = :dim, align = :center)
+        text("ENTER OR ESC: MAIN MENU", cx, 660; size = 2, color = :dim, align = :center)
     end
 end

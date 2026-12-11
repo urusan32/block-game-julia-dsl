@@ -13,18 +13,17 @@
 "Names of all verbs. Calls to these get the implicit game argument."
 const VERBS = Set{Symbol}()
 
-function with_game(ex)
-    ex isa Expr || return ex
+"The call expression `f(extra..., args...; kws...)`, with the arguments of `call`."
+function call_with(call::Expr, f, extra...)
+    kws = filter(a -> Meta.isexpr(a, :parameters), call.args[2:end])
+    Expr(:call, f, kws..., extra..., call.args[2+length(kws):end]...)
+end
+
+with_game(ex) = ex
+function with_game(ex::Expr)
     ex.head === :quote && return ex
-    if ex.head === :call && ex.args[1] isa Symbol && ex.args[1] in VERBS
-        f = ex.args[1]
-        rest = Any[with_game(a) for a in ex.args[2:end]]
-        if !isempty(rest) && rest[1] isa Expr && rest[1].head === :parameters
-            return Expr(:call, f, rest[1], :game, rest[2:end]...)
-        end
-        return Expr(:call, f, :game, rest...)
-    end
-    return Expr(ex.head, Any[with_game(a) for a in ex.args]...)
+    new = Expr(ex.head, map(with_game, ex.args)...)
+    Meta.isexpr(new, :call) && new.args[1] in VERBS ? call_with(new, new.args[1], :game) : new
 end
 
 "Build `(game, extra...) -> body` with verb calls in `body` rewritten."
@@ -40,52 +39,21 @@ code receive the game automatically. A verb must be defined before the DSL
 code that calls it.
 """
 macro verb(def)
-    def isa Expr && def.head in (:function, :(=)) && def.args[1] isa Expr && def.args[1].head === :call ||
+    Meta.isexpr(def, (:function, :(=))) && Meta.isexpr(def.args[1], :call) ||
         error("@verb expects a function definition")
     sig, body = def.args
     name = sig.args[1]
     push!(VERBS, name)
-    params = sig.args[2:end]
-    G = GlobalRef(@__MODULE__, :Game)
-    newsig = if !isempty(params) && params[1] isa Expr && params[1].head === :parameters
-        Expr(:call, name, params[1], :(game::$G), params[2:end]...)
-    else
-        Expr(:call, name, :(game::$G), params...)
-    end
-    esc(Expr(:function, newsig, with_game(body)))
+    esc(Expr(:function, call_with(sig, name, :(game::$Game)), with_game(body)))
 end
 
 "Split a block into its statements, dropping line number nodes."
-statements(ex) = ex isa Expr && ex.head === :block ?
-    [s for s in ex.args if !(s isa LineNumberNode)] : Any[ex]
+statements(ex) = Meta.isexpr(ex, :block) ? filter(s -> !(s isa LineNumberNode), ex.args) : Any[ex]
 
-"Split the arguments of a call into (positional, keyword pairs)."
-function call_args(ex::Expr)
-    pos = Any[]
-    kws = Pair{Symbol,Any}[]
-    for a in ex.args[2:end]
-        if a isa Expr && a.head === :parameters
-            for p in a.args
-                push!(kws, p.args[1] => p.args[2])
-            end
-        elseif a isa Expr && a.head in (:kw, :(=))
-            push!(kws, a.args[1] => a.args[2])
-        else
-            push!(pos, a)
-        end
+"Turn a block of `name = value` lines into `:name => f(value)` expressions."
+function named_pairs(f, block)
+    map(statements(block)) do st
+        Meta.isexpr(st, :(=)) || error("expected name = value, got $st")
+        :($(QuoteNode(st.args[1])) => $(f(st.args[2])))
     end
-    pos, kws
 end
-
-"Turn `a = 1 b = 2` macro arguments into a Dict."
-function kwdict(args)
-    d = Dict{Symbol,Any}()
-    for a in args
-        a isa Expr && a.head === :(=) || error("expected name = value, got $a")
-        d[a.args[1]] = a.args[2]
-    end
-    d
-end
-
-"The game specification of the module that is using the DSL."
-spec_ref() = esc(:__SPEC__)

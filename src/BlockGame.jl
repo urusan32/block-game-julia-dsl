@@ -34,4 +34,17 @@ function main(; scores_path::AbstractString = joinpath(pwd(), "scores.txt"))
     SDLBackend.run(game)
 end
 
+# Play a little while the package is precompiled, so that everything is already
+# compiled when a real game first needs it.
+let game = new_session(__SPEC__; scores_path = ""), mixer = Mixer()
+    for key in (:enter, :left, :z, :x, :down, :space, :p, :p)
+        key_down!(game, key)
+        update!(game, 1000)
+        key_up!(game, key)
+        render!(game)
+        sync_audio!(mixer, game)
+        render_audio!(mixer, zeros(Float32, 735), 1)
+    end
+end
+
 end # module

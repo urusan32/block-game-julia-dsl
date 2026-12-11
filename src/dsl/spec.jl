@@ -15,39 +15,33 @@ struct Shape
 end
 
 "Handlers for one screen. Built by `@screen` and `@menu`."
-mutable struct Screen
+Base.@kwdef mutable struct Screen
     name::Symbol
-    enter::Vector{Function}
-    presses::Dict{Symbol,Function}
-    repeats::Dict{Symbol,Tuple{Int,Int}}   # key => (delay ms, interval ms)
-    releases::Dict{Symbol,Function}
-    anykey::Union{Nothing,Function}
-    timers::Vector{Tuple{Symbol,Function,Function}}  # (name, interval, body)
-    draw::Union{Nothing,Function}
+    enter::Function = Returns(nothing)
+    draw::Function = Returns(nothing)
+    anykey::Function = Returns(nothing)
+    presses::Dict{Symbol,Function} = Dict()
+    repeats::Dict{Symbol,Tuple{Int,Int}} = Dict()   # key => (delay ms, interval ms)
+    timers::Vector{Tuple{Symbol,Function,Function}} = []  # (name, interval, body)
 end
-Screen(name::Symbol) = Screen(name, Function[], Dict(), Dict(), Dict(), nothing, [], nothing)
 
-mutable struct GameSpec
+Base.@kwdef mutable struct GameSpec
     title::String
-    window::Tuple{Int,Int}
-    width::Int
-    height::Int
-    shapes::Vector{Shape}
-    randomizer::Symbol
-    kicks::Vector{Int}
-    gravity::Vector{Pair{UnitRange{Int},Int}}
-    line_points::Dict{Int,Int}
-    palette::Dict{Symbol,RGB}
-    state::Vector{Pair{Symbol,Function}}
-    screens::Dict{Symbol,Screen}
-    start_screen::Symbol
-    tunes::Dict{Symbol,Tune}
-    sounds::Dict{Symbol,Sound}
-    menus::Dict{Symbol,Any}      # menu definitions, by screen name
+    window::Tuple{Int,Int} = (640, 480)
+    width::Int = 10
+    height::Int = 20
+    shapes::Vector{Shape} = []
+    kicks::Vector{Int} = [0]
+    gravity::Vector{Pair{Int,Int}} = []      # from this level => ms per tick
+    line_points::Dict{Int,Int} = Dict()
+    palette::Dict{Symbol,RGB} = Dict()
+    state::Function = () -> Dict{Symbol,Any}()  # makes the starting game variables
+    screens::Dict{Symbol,Screen} = Dict()
+    start_screen::Symbol = :none
+    tunes::Dict{Symbol,Track} = Dict()
+    sounds::Dict{Symbol,Track} = Dict()
+    menus::Dict{Symbol,Any} = Dict()         # menu items, by screen name
 end
-
-GameSpec(title, window) = GameSpec(title, window, 10, 20, Shape[], :bag, [0], [], Dict(),
-                                   Dict(), [], Dict(), :none, Dict(), Dict(), Dict())
 
 function shape_index(spec::GameSpec, name::Symbol)
     i = findfirst(s -> s.name === name, spec.shapes)
@@ -55,9 +49,7 @@ function shape_index(spec::GameSpec, name::Symbol)
     i
 end
 
-add_tune!(spec::GameSpec, name, t) = (spec.tunes[name] = t; nothing)
-add_sound!(spec::GameSpec, name, s) = (spec.sounds[name] = s; nothing)
-add_screen!(spec::GameSpec, s::Screen) = (spec.screens[s.name] = s; nothing)
+# Declarations fill in the `__SPEC__` of the module that is using the DSL.
 
 """
     @blockgame title = "My Game" window = (640, 720)
@@ -66,27 +58,21 @@ Start a game definition. Must come before any other declaration in the module.
 `window` is the logical size of the drawing area in pixels.
 """
 macro blockgame(args...)
-    d = kwdict(args)
-    :(const $(esc(:__SPEC__)) = GameSpec($(esc(d[:title])), $(esc(get(d, :window, :((640, 480)))))))
+    esc(:(const __SPEC__ = $GameSpec(; $((Expr(:kw, a.args...) for a in args)...))))
 end
 
 """
     @board width = 10 height = 20
 """
 macro board(args...)
-    d = kwdict(args)
-    quote
-        $(spec_ref()).width = $(esc(d[:width]))
-        $(spec_ref()).height = $(esc(d[:height]))
-        nothing
-    end
+    esc(Expr(:block, (:(__SPEC__.$(a.args[1]) = $(a.args[2])) for a in args)...))
 end
 
 function parse_shape(name::Symbol, color::AbstractString, art::AbstractString)
-    rows = [strip(l) for l in split(art, '\n') if !isempty(strip(l))]
+    rows = split(art)
     n = length(rows)
     all(length(r) == n for r in rows) || error("piece $name must be drawn in a square box")
-    cells = BitMatrix([rows[i][j] == '#' for i in 1:n, j in 1:n])
+    cells = [rows[i][j] == '#' for i in 1:n, j in 1:n]
     any(cells) || error("piece $name has no blocks")
     Shape(name, parse_color(color), cells)
 end
@@ -102,18 +88,7 @@ Declare a piece. The drawing is its starting rotation inside its rotation box
 (`#` is a block, `.` is empty). Rotating turns the whole box a quarter turn.
 """
 macro piece(name, color, art)
-    :(push!($(spec_ref()).shapes, parse_shape($(QuoteNode(name)), $(esc(color)), $(esc(art)))))
-end
-
-"""
-    @randomizer bag
-
-How the piece order is chosen. `bag`: every group of N consecutive pieces
-(N = number of piece kinds) holds each kind once, in shuffled order.
-"""
-macro randomizer(kind)
-    kind === :bag || error("only the bag randomizer is supported")
-    :($(spec_ref()).randomizer = $(QuoteNode(kind)))
+    esc(:(push!(__SPEC__.shapes, $parse_shape($(QuoteNode(name)), $color, $art))))
 end
 
 """
@@ -122,28 +97,18 @@ end
 Column offsets tried, in order, when a rotated piece does not fit.
 """
 macro kicks(offsets...)
-    :($(spec_ref()).kicks = Int[$(map(esc, offsets)...)])
+    esc(:(__SPEC__.kicks = [$(offsets...)]))
 end
 
 """
-    @gravity begin
-        0 => 800
-        10:12 => 80
-        16 => 50
-    end
+    @gravity(0 => 800, 10 => 80, 16 => 50)
 
-Milliseconds per gravity tick by level. Levels past the end of the table use
-the last entry.
+Milliseconds per gravity tick. Each entry applies from its level up to the
+next entry, and the last one to every level above.
 """
-macro gravity(block)
-    pairs = map(statements(block)) do st
-        st isa Expr && st.head === :call && st.args[1] === :(=>) || error("expected level => ms")
-        :(to_range($(esc(st.args[2]))) => $(esc(st.args[3])))
-    end
-    :($(spec_ref()).gravity = Pair{UnitRange{Int},Int}[$(pairs...)])
+macro gravity(pairs...)
+    esc(:(__SPEC__.gravity = [$(pairs...)]))
 end
-to_range(x::Integer) = x:x
-to_range(r::UnitRange) = r
 
 """
     @line_points 1 => 100 2 => 300
@@ -151,7 +116,7 @@ to_range(r::UnitRange) = r
 Base points for clearing a number of lines at once.
 """
 macro line_points(pairs...)
-    :($(spec_ref()).line_points = Dict{Int,Int}($(map(esc, pairs)...)))
+    esc(:(__SPEC__.line_points = Dict($(pairs...))))
 end
 
 """
@@ -163,10 +128,7 @@ end
 Named colours, usable as `color = :text` in drawing verbs.
 """
 macro palette(block)
-    sets = map(statements(block)) do st
-        :($(spec_ref()).palette[$(QuoteNode(st.args[1]))] = parse_color($(esc(st.args[2]))))
-    end
-    Expr(:block, sets..., nothing)
+    esc(:(__SPEC__.palette = Dict($(named_pairs(v -> :($parse_color($v)), block)...))))
 end
 
 """
@@ -179,14 +141,10 @@ Game variables with their starting values. They are read and written in DSL
 code as `game.score`. Defaults are evaluated each time a session starts.
 """
 macro state(block)
-    sets = map(statements(block)) do st
-        st isa Expr && st.head === :(=) || error("expected name = default")
-        :(push!($(spec_ref()).state, $(QuoteNode(st.args[1])) => () -> $(esc(st.args[2]))))
-    end
-    Expr(:block, sets..., nothing)
+    esc(:(__SPEC__.state = () -> Dict{Symbol,Any}($(named_pairs(identity, block)...))))
 end
 
 "`@start_screen name`: the screen shown when the game starts."
 macro start_screen(name)
-    :($(spec_ref()).start_screen = $(QuoteNode(name)))
+    esc(:(__SPEC__.start_screen = $(QuoteNode(name))))
 end

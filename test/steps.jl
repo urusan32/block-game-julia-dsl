@@ -6,8 +6,8 @@
 using Random
 using BlockGame
 using BlockGame.BlockDSL
-using BlockGame.BlockDSL: deal!, covered, fits, ActivePiece, shape_index, load_scores,
-                          parse_tune_notes, Mixer, sync_audio!, render_audio!
+using BlockGame.BlockDSL: deal!, covered, fits, ActivePiece, shape_index,
+                          Mixer, sync_audio!, render_audio!
 
 const SPEC = BlockGame.spec()
 
@@ -50,8 +50,8 @@ function picture(g)
     h, wd = size(g.board)
     rows = [[g.board[r, c] == 0 ? '.' : '#' for c in 1:wd] for r in 1:h]
     if g.piece !== nothing
-        for (r, c) in covered(g.piece.cells, g.piece.row, g.piece.col)
-            r >= 1 && (rows[r][c] = '@')
+        for c in covered(g.piece)
+            rows[c[1]][c[2]] = '@'
         end
     end
     String.(rows)
@@ -68,7 +68,7 @@ function set_rows!(g, lines, first_row)
         end
     end
     p = g.piece
-    p === nothing || fits(g, p.cells, p.row, p.col) ||
+    p === nothing || fits(g, p) ||
         error("the board set up overlaps the falling piece")
 end
 
@@ -81,7 +81,7 @@ end
 "Rows (0-based) covered by the falling piece."
 function piece_cells(g)
     expect(g.piece !== nothing, "there is no falling piece")
-    [(r - 1, c - 1) for (r, c) in covered(g.piece.cells, g.piece.row, g.piece.col)]
+    [(r - 1, c - 1) for (r, c) in Tuple.(covered(g.piece))]
 end
 
 texts(g) = (render!(g); [op.text for op in g.ops if op.kind === :text])
@@ -138,9 +138,9 @@ end
 
 @step "an I piece is falling upright in column 0" w -> begin
     g = game(w)
-    cells = BitMatrix(rotr90(SPEC.shapes[shape(:I)].cells))   # blocks in box column 3
-    g.piece = ActivePiece(shape(:I), cells, 1, 1 - 2)
-    expect(fits(g, cells, 1, -1), "the upright I piece does not fit")
+    cells = rotr90(SPEC.shapes[shape(:I)].cells)   # blocks in box column 3
+    g.piece = ActivePiece(shape(:I), cells, CartesianIndex(0, -2))
+    expect(fits(g, g.piece), "the upright I piece does not fit")
 end
 
 @step "the piece is moved down until it rests on the stack" w -> begin
@@ -197,9 +197,9 @@ end
 @step "the piece falls until it locks" w -> begin
     g = game(w)
     action!(g)
-    p = g.piece
+    board = copy(g.board)
     for _ in 1:100_000
-        (g.piece !== p || g.screen !== :playing) && return
+        (g.board != board || g.screen !== :playing) && return
         update!(g, 1)
     end
     error("the piece never locked")

@@ -47,8 +47,5 @@
     ...
 """
 
-# Every 7 pieces in a row contain each shape exactly once.
-@randomizer bag
-
 # If a rotated piece does not fit, try shifting it by these columns, in order.
 @kicks 0 -1 +1 -2 +2

@@ -75,7 +75,7 @@ src/dsl/                  BlockDSL, the language and its runtime
   highscores.jl             scores.txt reading and writing
 src/backend/sdl.jl        SDL2 window, input, drawing and audio
 game/                     the game, written in BlockDSL
-  pieces.jl                 board, pieces, randomizer, kicks
+  pieces.jl                 board, pieces, kicks
   rules.jl                  gravity table, scoring, locking, levels
   screens.jl                menus, playing, paused, game over, high scores
   audio.jl                  the two themes and the sound effects
