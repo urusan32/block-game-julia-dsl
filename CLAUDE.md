@@ -39,7 +39,8 @@ feature files along with the code.
 - Step definitions match the step text only (not Given/When/Then), so a Given
   and a Then must not share wording (e.g. Given "the player has N points" vs
   Then "the score is N").
-- Feature files: board pictures use `.` empty, `#` locked, `@` falling piece;
+- Feature files: board pictures use `.` empty, `#` locked, `@` falling piece,
+  `+` ghost piece (only in the ghost steps);
   rows and columns are 0-based from the top-left. Tests advance time 1 ms at a
   time so timings are exact; action steps clear `game.sounds` first.
 - SimpleDirectMediaLayer does not export key codes: use `LibSDL2.SDLK_...`.

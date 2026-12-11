@@ -265,13 +265,22 @@ column offsets in order. Returns whether it rotated.
     place_first!(game, (shifted(p, 0, dc; cells) for dc in game.spec.kicks))
 end
 
+"Where the falling piece would end up if dropped straight down, or `nothing`."
+function landing(g::Game)
+    p = g.piece
+    p === nothing && return nothing
+    while (below = shifted(p, 1, 0); fits(g, below))
+        p = below
+    end
+    p
+end
+
 "Move the falling piece straight down as far as it goes. Returns the rows moved."
 @verb function drop_to_floor()
-    n = 0
-    while move_piece(1, 0)
-        n += 1
-    end
-    n
+    from, to = game.piece, landing(game)
+    to === nothing && return 0
+    game.piece = to
+    to.at[1] - from.at[1]
 end
 
 """

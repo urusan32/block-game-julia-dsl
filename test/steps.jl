@@ -1,7 +1,8 @@
 # Step definitions for the Block Game features.
 #
 # Board pictures: one line per row, '.' empty, '#' a locked block, '@' a block
-# of the falling piece. Rows and columns are counted from 0, top-left.
+# of the falling piece, '+' a block of the ghost piece (in the ghost steps).
+# Rows and columns are counted from 0, top-left.
 
 using Random
 using BlockGame
@@ -239,6 +240,37 @@ end
 @step "the top rows are:" w -> begin
     exp = pic_lines(w.arg)
     compare_rows(picture(game(w))[1:length(exp)], exp, "top rows")
+end
+
+"The board cells where the ghost piece is drawn, read from the draw operations."
+function ghost_cells(g)
+    render!(g)
+    ghost = filter(op -> op.tag === :ghost, g.ops)
+    isempty(ghost) && return []
+    area = g.ops[findfirst(op -> op.tag === :play_area, g.ops)]
+    cell = area.w ÷ size(g.board, 2)
+    unique(((op.y - area.y) ÷ cell + 1, (op.x - area.x) ÷ cell + 1) for op in ghost)
+end
+
+@step "the bottom rows with the ghost piece are:" w -> begin
+    g = game(w)
+    rows = collect.(picture(g))
+    for (r, c) in ghost_cells(g)
+        expect(rows[r][c] == '.', "the ghost piece is drawn over a block at row $(r - 1), column $(c - 1)")
+        rows[r][c] = '+'
+    end
+    exp = pic_lines(w.arg)
+    compare_rows(String.(rows)[end-length(exp)+1:end], exp, "bottom rows")
+end
+
+@step "no ghost piece is shown" w -> expect(isempty(ghost_cells(game(w))), "a ghost piece is drawn")
+
+@step "the ghost piece is drawn in the falling piece's color" w -> begin
+    g = game(w)
+    render!(g)
+    i = findfirst(op -> op.tag === :ghost, g.ops)
+    expect(i !== nothing, "no ghost piece is drawn")
+    expect(g.ops[i].color == SPEC.shapes[g.piece.shape].color, "the ghost piece is another color")
 end
 
 @step "the falling piece is an? (\\w) piece" (w, s) ->

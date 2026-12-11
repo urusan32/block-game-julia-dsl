@@ -44,12 +44,13 @@ end
 # ---------------------------------------------------------------------------
 # Playing
 
-"The play area (unless hidden), the next piece, score, level and lines."
+"The play area and ghost piece (unless hidden), the next piece, score, level and lines."
 @verb function draw_game(show_play_area::Bool)
     clear_screen()
     rect(BOARD_X - 6, BOARD_Y - 6, 10CELL + 12, 20CELL + 12; color = :frame)
     if show_play_area
         draw_board(BOARD_X, BOARD_Y; cell = CELL)
+        draw_ghost(BOARD_X, BOARD_Y; cell = CELL)
     else
         rect(BOARD_X, BOARD_Y, 10CELL, 20CELL; color = :well)
     end

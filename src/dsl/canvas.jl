@@ -38,6 +38,20 @@ end
     end
 end
 
+"""
+Outline the cells where the falling piece would land, for a board drawn at
+(x, y) with `draw_board`. Cells the piece already covers are left out.
+"""
+@verb function draw_ghost(x, y; cell = 32, background = :well)
+    game.piece === nothing && return
+    color = game.spec.shapes[game.piece.shape].color
+    for c in setdiff(covered(landing(game)), covered(game.piece))
+        left, top = x + (c[2] - 1) * cell, y + (c[1] - 1) * cell
+        rect(left + 2, top + 2, cell - 4, cell - 4; color, tag = :ghost)
+        rect(left + 4, top + 4, cell - 8, cell - 8; color = background, tag = :ghost)
+    end
+end
+
 "Draw a piece in its starting rotation, centred on (cx, cy)."
 @verb function draw_shape(name::Symbol, cx, cy; cell = 24, tag = :preview)
     shape = game.spec.shapes[shape_index(game.spec, name)]

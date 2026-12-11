@@ -45,6 +45,9 @@ Controls: Left/Right move, Down soft drop, Space hard drop, Z / X (or Up)
 rotate, Esc or P pause (Q quits to the menu while paused). In menus, Up/Down
 choose, Enter selects, Esc goes back; Left/Right change option values.
 
+While a piece falls, a ghost piece (an outline in the piece's color) shows
+where a hard drop would land it.
+
 High scores are saved in `scores.txt` next to `blockgame.jl` (ignored by git).
 
 ## Tests
